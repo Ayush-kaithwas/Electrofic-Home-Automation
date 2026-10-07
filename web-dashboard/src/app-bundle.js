@@ -39,7 +39,7 @@ try {
 // When REMOTE: commands go to Firebase (existing logic unchanged).
 // Firebase listeners always run in background for remote access.
 // ===========================================================================
-const RPI_IP  = localStorage.getItem("rpi_ip") || "192.168.137.185";
+const RPI_IP  = localStorage.getItem("rpi_ip") || "192.168.137.203";
 const WS_URL  = `ws://${RPI_IP}:8765`;
 const WS_CONNECT_TIMEOUT_MS = 3000;   // give up on local after 3s
 const WS_RECONNECT_DELAY_MS = 8000;   // retry local connection every 8s
@@ -1134,7 +1134,11 @@ function App() {
       envRef.on('value', (snap) => {
         const data = snap.val();
         if (data) {
-          setEnvData(prev => ({ ...prev, ...data }));
+          setEnvData(prev => ({ 
+            ...prev, 
+            temperature: data.temp !== undefined ? data.temp : prev.temperature,
+            humidity: data.humidity !== undefined ? data.humidity : prev.humidity 
+          }));
         }
       });
 
@@ -1231,20 +1235,8 @@ function App() {
       lastSeen = snap.val() || Date.now();
     });
 
-    const interval = setInterval(() => {
-      const isDead = (Date.now() - lastSeen) > 45000; // 45 seconds timeout
-      if (isDead) {
-        setEspNodes(prev => prev.map(node => ({
-           ...node,
-           online: false,
-           lastSeen: 'Gateway Offline'
-        })));
-      }
-    }, 10000);
-
     return () => {
       systemRef.off('value', onVal);
-      clearInterval(interval);
     };
   }, []);
 
