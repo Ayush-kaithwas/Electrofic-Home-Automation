@@ -104,6 +104,8 @@ _firebase_ready          = threading.Event()
 _firebase_listener_lock  = threading.Lock()
 _firebase_listener_handle = None   # SSE ListenerRegistration handle (for restart)
 _firebase_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+_node_fb_status_lock = threading.Lock()
+_node_fb_status: dict = {}         # Cache last written Firebase status per node to avoid redundant writes
 
 def _async_firebase_write(func, *args, **kwargs):
     """Offload blocking Firebase calls to a background thread to prevent MQTT freeze."""
@@ -115,6 +117,8 @@ def _async_firebase_write(func, *args, **kwargs):
         except Exception as fe:
             logging.warning(f"Firebase async write failed: {fe}")
             _firebase_ready.clear()
+            with _node_fb_status_lock:
+                _node_fb_status.clear()
     _firebase_executor.submit(wrapper)
 
 
@@ -313,9 +317,14 @@ def on_message(client, userdata, msg):
                     "rssi":   data.get("rssi")
                 }}})
 
-                # Mark online in Firebase if reachable
+                # Mark online in Firebase only on state transition to avoid spamming writes every 2s
                 if _firebase_ready.is_set():
-                    _async_firebase_write(db.reference(f"devices/{node_id}/status").set, "online")
+                    with _node_fb_status_lock:
+                        already_online = (_node_fb_status.get(node_id) == "online")
+                        if not already_online:
+                            _node_fb_status[node_id] = "online"
+                    if not already_online:
+                        _async_firebase_write(db.reference(f"devices/{node_id}/status").set, "online")
             return
         # ──────────────────────────────────────────────────────────────────────
 
@@ -368,7 +377,12 @@ def on_message(client, userdata, msg):
 
             if fb_enabled:
                 _async_firebase_write(db.reference(f"devices/{node_id}/telemetry").update, data)
-                _async_firebase_write(db.reference(f"devices/{node_id}/status").set, "online")
+                with _node_fb_status_lock:
+                    already_online = (_node_fb_status.get(node_id) == "online")
+                    if not already_online:
+                        _node_fb_status[node_id] = "online"
+                if not already_online:
+                    _async_firebase_write(db.reference(f"devices/{node_id}/status").set, "online")
 
                 # Propagate environment readings to Firebase
                 if env_update:
@@ -521,21 +535,29 @@ def _watchdog_loop():
                 # Never heard from this node — leave status as-is (seed sets it)
                 continue
             if (now - last) > HEARTBEAT_TIMEOUT_S:
-                # Mark offline in WS local state (always)
-                _broadcast_state({"devices": {node_id: {"status": "offline"}}})
-                # Mark offline in Firebase only if currently reachable
+                # Broadcast offline to WS only when transitioning from online/unknown
+                with _state_lock:
+                    ws_already_offline = (_local_state["devices"].get(node_id, {}).get("status") == "offline")
+                if not ws_already_offline:
+                    _broadcast_state({"devices": {node_id: {"status": "offline"}}})
+
+                # Mark offline in Firebase only on transition (prevents repeated blocking .get() calls)
                 if _firebase_ready.is_set():
-                    def _mark_offline(n_id):
-                        try:
-                            status_ref = db.reference(f"devices/{n_id}/status")
-                            current = status_ref.get()
-                            if current != "offline":
-                                status_ref.set("offline")
+                    with _node_fb_status_lock:
+                        fb_already_offline = (_node_fb_status.get(node_id) == "offline")
+                        if not fb_already_offline:
+                            _node_fb_status[node_id] = "offline"
+                    if not fb_already_offline:
+                        def _mark_offline(n_id):
+                            try:
+                                db.reference(f"devices/{n_id}/status").set("offline")
                                 logging.warning(f"📴 {n_id} missed heartbeat — marked OFFLINE in Firebase")
-                        except Exception as fe:
-                            logging.warning(f"Watchdog Firebase write failed for {n_id}: {fe}")
-                            _firebase_ready.clear()
-                    _firebase_executor.submit(_mark_offline, node_id)
+                            except Exception as fe:
+                                logging.warning(f"Watchdog Firebase write failed for {n_id}: {fe}")
+                                _firebase_ready.clear()
+                                with _node_fb_status_lock:
+                                    _node_fb_status.clear()
+                        _firebase_executor.submit(_mark_offline, node_id)
 
 
 # ==============================================================================
@@ -556,6 +578,7 @@ def main():
 
     mqtt_client.on_connect = on_connect
     mqtt_client.on_message = on_message
+    mqtt_client.reconnect_delay_set(min_delay=1, max_delay=15)
 
     logging.info(f"Connecting to Mosquitto Broker at {MQTT_BROKER}:{MQTT_PORT}...")
     try:

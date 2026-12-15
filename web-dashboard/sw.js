@@ -3,7 +3,7 @@
  * Cache-First for static assets, Network-First for dynamic data
  * ================================================================= */
 
-const CACHE_NAME = "aurahome-v1.2.12";
+const CACHE_NAME = "aurahome-v1.2.13";
 
 const STATIC_ASSETS = [
   "/",

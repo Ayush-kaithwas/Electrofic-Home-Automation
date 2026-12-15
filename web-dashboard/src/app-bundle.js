@@ -1261,7 +1261,7 @@ function App() {
 
       // 6. Real-time Electricity Meter Sync
       const elecRef = firebaseDb.ref('electricity');
-      elecRef.on('value', (snap) => {
+      const onElecVal = elecRef.on('value', (snap) => {
         const data = snap.val();
         if (data) {
           setElecData(prev => ({
@@ -1271,6 +1271,15 @@ function App() {
           }));
         }
       });
+
+      return () => {
+        connectedRef.off('value');
+        boardsRef.off('value');
+        waterRef.off('value');
+        envRef.off('value');
+        devicesRef.off('value');
+        elecRef.off('value', onElecVal);
+      };
     }
   }, []);
 
@@ -1486,7 +1495,11 @@ function App() {
           optimisticLocks.current[pt.id] = Date.now();
           if (sceneName === 'all_off')    return { ...pt, state: false };
           if (sceneName === 'all_on')     return { ...pt, state: true };
-          if (sceneName === 'night_mode') return { ...pt, state: pt.name.includes('NIGHT') || pt.name.includes('SMART') };
+          if (sceneName === 'night_mode') {
+            if (pt.type === 'fan') return pt;
+            const upper = (pt.name || '').toUpperCase();
+            return { ...pt, state: upper.includes('NIGHT') || upper.includes('SMART') };
+          }
           if (sceneName === 'eco_mode')   return { ...pt, state: pt.type === 'light' };
           return pt;
         });
@@ -1599,8 +1612,34 @@ function App() {
   );
 }
 
-// 14. RENDER APP TO DOM ON LOAD
+// 14. ERROR BOUNDARY & RENDER APP TO DOM ON LOAD
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: (error && error.message) || "Unexpected UI error" };
+  }
+  componentDidCatch(error, info) {
+    console.error("AuraHome UI Error:", error, info);
+  }
+  render() {
+    if (this.state.hasError) {
+      return e("div", { className: "auth-wrapper" },
+        e("div", { className: "auth-card", style: { textAlign: "center" } },
+          e("div", { className: "auth-icon" }, e("i", { className: "fa-solid fa-triangle-exclamation" })),
+          e("h2", { className: "auth-title" }, "Something went wrong"),
+          e("p", { className: "auth-subtitle", style: { marginBottom: "1rem" } }, this.state.message),
+          e("button", { className: "auth-submit-btn", onClick: () => window.location.reload() }, "Reload Dashboard")
+        )
+      );
+    }
+    return this.props.children;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   const root = ReactDOM.createRoot(document.getElementById("root"));
-  root.render(e(App));
+  root.render(e(AppErrorBoundary, null, e(App)));
 });
