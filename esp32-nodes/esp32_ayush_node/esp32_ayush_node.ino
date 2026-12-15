@@ -3,11 +3,11 @@
  * Room ID: ayush (Floor: 2nd Floor)
  *
  * Controlled Appliances:
- *   - ay1: Main Fan with Speed Regulator (Relay on GPIO 25, PWM on GPIO 18)
+ *   - ay1: Main Fan with Speed Regulator (Relay on GPIO 32, PWM on GPIO 18)
  *   - ay2: Main Light (GPIO 26)
  *   - ay3: Night Bulb (GPIO 27)
  *   - ay5: Brown Fan (Secondary Fan, GPIO 14)
- *   - ay6: Centre Light Socket (GPIO 12)
+ *   - ay6: Centre Light Socket (GPIO 33)
  *
  * Telemetry:
  *   - Wi-Fi RSSI signal strength & IP address
@@ -22,45 +22,49 @@
  */
 
 #include <ArduinoJson.h>
+#include <DHT.h>
 #include <PubSubClient.h>
 #include <WiFi.h>
 
 // ==============================================================================
 // 1. NETWORK & MQTT CONFIGURATION
 // ==============================================================================
-const char *WIFI_SSID = "YOUR_WIFI_SSID";
-const char *WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+const char *WIFI_SSID = "LanosK";
+const char *WIFI_PASSWORD = "123456789x";
 
-const char *MQTT_SERVER = "192.168.137.185"; // Raspberry Pi Gateway IP
+const char *MQTT_SERVER = "192.168.137.77"; // Raspberry Pi Gateway IP
 const int MQTT_PORT = 1883;                  // Mosquitto Broker Port
 const char *NODE_ID = "ayush"; // Node identifier matching Firebase
 
 // MQTT Topic Definitions
-const char *TOPIC_SET        = "home/nodes/ayush/set";
-const char *TOPIC_SCENE      = "home/nodes/all/scene";
-const char *TOPIC_TELEMETRY  = "home/nodes/ayush/telemetry";
-const char *TOPIC_HEARTBEAT  = "home/nodes/ayush/heartbeat";
+const char *TOPIC_SET = "home/nodes/ayush/set";
+const char *TOPIC_SCENE = "home/nodes/all/scene";
+const char *TOPIC_TELEMETRY = "home/nodes/ayush/telemetry";
+const char *TOPIC_HEARTBEAT = "home/nodes/ayush/heartbeat";
 
 // ==============================================================================
 // 2. HARDWARE PIN DEFINITIONS
 // ==============================================================================
-#define PIN_FAN_MAIN_RELAY 25 // ay1: Main Fan Power Relay
-#define PIN_FAN_MAIN_PWM 18   // ay1: Main Fan Speed Regulator (PWM)
+#define PIN_FAN_MAIN_RELAY 33 // ay1: Main Fan Power Relay
 #define PIN_LIGHT_MAIN 26     // ay2: Main Light
 #define PIN_NIGHT_BULB 27     // ay3: Night Bulb
 #define PIN_BROWN_FAN 14      // ay5: Secondary Brown Fan
-#define PIN_CENTRE_LIGHT 12   // ay6: Centre Light Socket
+#define PIN_CENTRE_LIGHT 25   // ay6: Centre Light Socket (MOVED FROM 23 to 33)
 
-#define RELAY_ON LOW
-#define RELAY_OFF HIGH
+// Status LEDs
+#define LED_FAN_MAIN 15
+#define LED_LIGHT_MAIN 17 // Swapped from 33 to 23 because 33 is used by relay
+#define LED_NIGHT_BULB 0
+#define LED_BROWN_FAN 4
+#define LED_CENTRE_LIGHT 16
 
-const int PWM_CHANNEL = 0;
-const int PWM_FREQ = 5000;
-const int PWM_RESOLUTION = 8;
+// DHT Configuration
+#define DHTPIN 5
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
 
 // Appliance States
 bool stateFanMain = false;
-int fanMainSpeed = 5; // Level 1 - 5 (Default 5)
 bool stateLightMain = false;
 bool stateNightBulb = false;
 bool stateBrownFan = false;
@@ -71,10 +75,10 @@ float ambientTemp = 24.0;
 float ambientHumidity = 54.0;
 
 // Timing Constants
-unsigned long lastTelemetryMillis  = 0;
-unsigned long lastHeartbeatMillis  = 0;
-const unsigned long TELEMETRY_INTERVAL_MS  = 8000;
-const unsigned long HEARTBEAT_INTERVAL_MS  = 2000; // Heartbeat every 2s
+unsigned long lastTelemetryMillis = 0;
+unsigned long lastHeartbeatMillis = 0;
+const unsigned long TELEMETRY_INTERVAL_MS = 8000;
+const unsigned long HEARTBEAT_INTERVAL_MS = 2000; // Heartbeat every 2s
 
 WiFiClient espClient;
 PubSubClient mqttClient(espClient);
@@ -82,52 +86,62 @@ PubSubClient mqttClient(espClient);
 // ==============================================================================
 // 3. HARDWARE CONTROL HELPERS
 // ==============================================================================
-void applyFanMainSpeed(int speedLevel) {
-  if (speedLevel < 1)
-    speedLevel = 1;
-  if (speedLevel > 5)
-    speedLevel = 5;
-  fanMainSpeed = speedLevel;
 
-  int dutyCycle = map(speedLevel, 1, 5, 80, 255);
-  if (!stateFanMain)
-    dutyCycle = 0;
+// Helper function to safely turn 5V active-LOW relays OFF and ON using a 3.3V
+// ESP32
+void setRelayState(int pin, bool state) {
+  if (state) {
+    // To turn ON, we change it to OUTPUT and pull it to GND (LOW)
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, LOW);
+  } else {
+    // To turn OFF a 5V relay from 3.3V ESP, we change the pin to an INPUT (High
+    // Impedance)
+    pinMode(pin, INPUT_PULLUP);
+  }
+}
 
-#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-  ledcWrite(PIN_FAN_MAIN_PWM, dutyCycle);
-#else
-  ledcWrite(PWM_CHANNEL, dutyCycle);
-#endif
-  Serial.printf(
-      "[REGULATOR] Ayush Main Fan Speed set to Level %d (Duty %d/255)\n",
-      fanMainSpeed, dutyCycle);
+void readDHT() {
+  float h = dht.readHumidity();
+  float t = dht.readTemperature();
+  if (isnan(h) || isnan(t)) {
+    Serial.println("[DHT] Failed to read from sensor!");
+    return;
+  }
+  ambientTemp = t;
+  ambientHumidity = h;
 }
 
 void applyRelayStates() {
-  digitalWrite(PIN_FAN_MAIN_RELAY, stateFanMain ? RELAY_ON : RELAY_OFF);
-  digitalWrite(PIN_LIGHT_MAIN, stateLightMain ? RELAY_ON : RELAY_OFF);
-  digitalWrite(PIN_NIGHT_BULB, stateNightBulb ? RELAY_ON : RELAY_OFF);
-  digitalWrite(PIN_BROWN_FAN, stateBrownFan ? RELAY_ON : RELAY_OFF);
-  digitalWrite(PIN_CENTRE_LIGHT, stateCentreLight ? RELAY_ON : RELAY_OFF);
+  setRelayState(PIN_FAN_MAIN_RELAY, stateFanMain);
+  setRelayState(PIN_LIGHT_MAIN, stateLightMain);
+  setRelayState(PIN_NIGHT_BULB, stateNightBulb);
+  setRelayState(PIN_BROWN_FAN, stateBrownFan);
+  setRelayState(PIN_CENTRE_LIGHT, stateCentreLight);
 
-  applyFanMainSpeed(fanMainSpeed);
+  // Status LEDs
+  digitalWrite(LED_FAN_MAIN, stateFanMain ? HIGH : LOW);
+  digitalWrite(LED_LIGHT_MAIN, stateLightMain ? HIGH : LOW);
+  digitalWrite(LED_NIGHT_BULB, stateNightBulb ? HIGH : LOW);
+  digitalWrite(LED_BROWN_FAN, stateBrownFan ? HIGH : LOW);
+  digitalWrite(LED_CENTRE_LIGHT, stateCentreLight ? HIGH : LOW);
 }
 
 void initPins() {
-  pinMode(PIN_FAN_MAIN_RELAY, OUTPUT);
-  pinMode(PIN_LIGHT_MAIN, OUTPUT);
-  pinMode(PIN_NIGHT_BULB, OUTPUT);
-  pinMode(PIN_BROWN_FAN, OUTPUT);
-  pinMode(PIN_CENTRE_LIGHT, OUTPUT);
+  // Initialize all relays to OFF safely at boot
+  setRelayState(PIN_FAN_MAIN_RELAY, false);
+  setRelayState(PIN_LIGHT_MAIN, false);
+  setRelayState(PIN_NIGHT_BULB, false);
+  setRelayState(PIN_BROWN_FAN, false);
+  setRelayState(PIN_CENTRE_LIGHT, false);
 
-#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
-  ledcAttach(PIN_FAN_MAIN_PWM, PWM_FREQ, PWM_RESOLUTION);
-#else
-  ledcSetup(PWM_CHANNEL, PWM_FREQ, PWM_RESOLUTION);
-  ledcAttachPin(PIN_FAN_MAIN_PWM, PWM_CHANNEL);
-#endif
-
+  pinMode(LED_FAN_MAIN, OUTPUT);
+  pinMode(LED_LIGHT_MAIN, OUTPUT);
+  pinMode(LED_NIGHT_BULB, OUTPUT);
+  pinMode(LED_BROWN_FAN, OUTPUT);
+  pinMode(LED_CENTRE_LIGHT, OUTPUT);
   applyRelayStates();
+//  delay(5000);
 }
 
 // ==============================================================================
@@ -137,9 +151,9 @@ void initPins() {
 // Lightweight heartbeat — just proves the node is alive (2s interval)
 void publishHeartbeat() {
   JsonDocument doc;
-  doc["node_id"]  = NODE_ID;
-  doc["ts_ms"]    = millis();
-  doc["rssi"]     = WiFi.RSSI();
+  doc["node_id"] = NODE_ID;
+  doc["ts_ms"] = millis();
+  doc["rssi"] = WiFi.RSSI();
 
   char buffer[128];
   size_t n = serializeJson(doc, buffer);
@@ -158,7 +172,6 @@ void publishTelemetry() {
   doc["uptime_s"] = millis() / 1000;
 
   doc["relays"]["ay1_fan_main"] = stateFanMain;
-  doc["relays"]["ay1_fan_speed"] = fanMainSpeed;
   doc["relays"]["ay2_light_main"] = stateLightMain;
   doc["relays"]["ay3_night_bulb"] = stateNightBulb;
   doc["relays"]["ay5_brown_fan"] = stateBrownFan;
@@ -206,27 +219,27 @@ void handleMqttMessage(char *topic, byte *payload, unsigned int length) {
       Serial.println(">> Scene Executed: NIGHT_MODE");
     }
   } else if (!error) {
-    const char* nameStr = doc["name"] | "";
-    if (doc["ay1"].is<bool>() || (strstr(nameStr, "FAN") && !strstr(nameStr, "BROWN"))) {
-      stateFanMain = doc["ay1"].is<bool>() ? doc["ay1"].as<bool>() : doc["state"].as<bool>();
-      if (doc["speed"].is<int>()) {
-        fanMainSpeed = doc["speed"].as<int>();
-      }
+    const char *nameStr = doc["name"] | "";
+    if (doc["ay1"].is<bool>() ||
+        (strstr(nameStr, "FAN") && !strstr(nameStr, "BROWN"))) {
+      stateFanMain = doc["ay1"].is<bool>() ? doc["ay1"].as<bool>()
+                                           : doc["state"].as<bool>();
     }
     if (doc["ay2"].is<bool>() || strstr(nameStr, "MAIN")) {
-      stateLightMain = doc["ay2"].is<bool>() ? doc["ay2"].as<bool>() : doc["state"].as<bool>();
+      stateLightMain = doc["ay2"].is<bool>() ? doc["ay2"].as<bool>()
+                                             : doc["state"].as<bool>();
     }
     if (doc["ay3"].is<bool>() || strstr(nameStr, "NIGHT")) {
-      stateNightBulb = doc["ay3"].is<bool>() ? doc["ay3"].as<bool>() : doc["state"].as<bool>();
+      stateNightBulb = doc["ay3"].is<bool>() ? doc["ay3"].as<bool>()
+                                             : doc["state"].as<bool>();
     }
     if (doc["ay5"].is<bool>() || strstr(nameStr, "BROWN")) {
-      stateBrownFan = doc["ay5"].is<bool>() ? doc["ay5"].as<bool>() : doc["state"].as<bool>();
+      stateBrownFan = doc["ay5"].is<bool>() ? doc["ay5"].as<bool>()
+                                            : doc["state"].as<bool>();
     }
     if (doc["ay6"].is<bool>() || strstr(nameStr, "CENTRE")) {
-      stateCentreLight = doc["ay6"].is<bool>() ? doc["ay6"].as<bool>() : doc["state"].as<bool>();
-    }
-    if (doc["speed"].is<int>()) {
-      fanMainSpeed = doc["speed"].as<int>();
+      stateCentreLight = doc["ay6"].is<bool>() ? doc["ay6"].as<bool>()
+                                               : doc["state"].as<bool>();
     }
   }
 
@@ -289,16 +302,20 @@ void setup() {
   Serial.println("=============================================");
 
   initPins();
-  setupWiFi();
+//  setupWiFi();
+ applyRelayStates();
 
   mqttClient.setServer(MQTT_SERVER, MQTT_PORT);
   mqttClient.setCallback(handleMqttMessage);
   mqttClient.setBufferSize(512);
+
+  dht.begin();
 }
 
 void loop() {
-  if (!mqttClient.connected())
+  if (!mqttClient.connected()) {
     reconnectMQTT();
+  }
   mqttClient.loop();
 
   unsigned long currentMillis = millis();
@@ -312,6 +329,7 @@ void loop() {
   // Full telemetry every 8 seconds (relay states + environment data)
   if (currentMillis - lastTelemetryMillis >= TELEMETRY_INTERVAL_MS) {
     lastTelemetryMillis = currentMillis;
+    readDHT();
     publishTelemetry();
   }
 }

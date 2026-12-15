@@ -39,7 +39,7 @@ try {
 // When REMOTE: commands go to Firebase (existing logic unchanged).
 // Firebase listeners always run in background for remote access.
 // ===========================================================================
-const RPI_IP  = localStorage.getItem("rpi_ip") || "192.168.137.203";
+const RPI_IP  = localStorage.getItem("rpi_ip") || "10.125.87.169";
 const WS_URL  = `ws://${RPI_IP}:8765`;
 const WS_CONNECT_TIMEOUT_MS = 3000;   // give up on local after 3s
 const WS_RECONNECT_DELAY_MS = 8000;   // retry local connection every 8s
@@ -183,7 +183,7 @@ const INITIAL_BOARDS = {
     floor: "1st Floor",
     points: [
       { id: "f2", num: 2, name: "NIGHT BULB", desc: "Controls Night Lamp", icon: "fa-moon", type: "light", state: false },
-      { id: "f4", num: 4, name: "FAN (Regulator)", desc: "Controls Fan Speed", icon: "fa-fan", type: "fan", state: false, hasRegulator: true, speed: 0 },
+      { id: "f4", num: 4, name: "FAN", desc: "Controls Ceiling Fan", icon: "fa-fan", type: "fan", state: false, hasRegulator: false },
       { id: "f5", num: 5, name: "LIGHT", desc: "Controls Room Light", icon: "fa-lightbulb", type: "light", state: false },
       { id: "f6", num: 6, name: "CHANDELIER", desc: "Controls Room Chandelier", icon: "fa-gem", type: "chandelier", state: false }
     ]
@@ -194,7 +194,7 @@ const INITIAL_BOARDS = {
     floor: "2nd Floor",
     points: [
       { id: "hr3", num: 3, name: "NIGHT BULB", desc: "Controls Night Bulb", icon: "fa-moon", type: "light", state: false },
-      { id: "hr4", num: 4, name: "FAN (Regulator)", desc: "Controls Ceiling Fan", icon: "fa-fan", type: "fan", state: false, hasRegulator: true, speed: 0 },
+      { id: "hr4", num: 4, name: "FAN", desc: "Controls Ceiling Fan", icon: "fa-fan", type: "fan", state: false, hasRegulator: false },
       { id: "hr5", num: 5, name: "LIGHT", desc: "Controls Study Light", icon: "fa-lightbulb", type: "light", state: false }
     ]
   },
@@ -214,7 +214,7 @@ const INITIAL_BOARDS = {
     name: "Ayush Room",
     floor: "2nd Floor",
     points: [
-      { id: "ay1", num: 1, name: "FAN (Regulator)", desc: "Controls Main Fan", icon: "fa-fan", type: "fan", state: false, hasRegulator: true, speed: 0 },
+      { id: "ay1", num: 1, name: "MAIN FAN", desc: "Controls Main Fan", icon: "fa-fan", type: "fan", state: false, hasRegulator: false },
       { id: "ay2", num: 2, name: "LIGHT MAIN", desc: "Controls Main Light", icon: "fa-lightbulb", type: "light", state: false },
       { id: "ay3", num: 3, name: "NIGHT BULB", desc: "Controls Night Lamp", icon: "fa-star", type: "light", state: false },
       { id: "ay5", num: 5, name: "BROWN FAN", desc: "Controls Secondary Fan", icon: "fa-fan", type: "fan", state: false },

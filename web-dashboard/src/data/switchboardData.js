@@ -52,7 +52,7 @@ window.INITIAL_BOARDS = {
     name: "Ayush Room",
     floor: "2nd Floor",
     points: [
-      { id: "ay1", num: 1, name: "FAN (Regulator)", desc: "Controls Main Fan",            icon: "fa-fan",       type: "fan",   state: true,  hasRegulator: true, speed: 5 },
+      { id: "ay1", num: 1, name: "MAIN FAN", desc: "Controls Main Fan",            icon: "fa-fan",       type: "fan",   state: true,  hasRegulator: false },
       { id: "ay2", num: 2, name: "LIGHT MAIN",      desc: "Controls Main Light",          icon: "fa-lightbulb", type: "light", state: true  },
       { id: "ay3", num: 3, name: "NIGHT BULB",      desc: "Controls Night Lamp",          icon: "fa-star",      type: "light", state: false },
       { id: "ay5", num: 5, name: "BROWN FAN",       desc: "Controls Secondary Fan",       icon: "fa-fan",       type: "fan",   state: false },

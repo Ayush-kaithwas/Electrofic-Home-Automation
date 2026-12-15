@@ -186,7 +186,10 @@ def _attach_firebase_listener(mqtt_client):
             # 3. Room-Specific Point Toggles & Fan Speed
             node_id = target
             target_topic = f"{MQTT_COMMAND_PREFIX}/{node_id}/set"
-            payload = json.dumps(data) if isinstance(data, dict) else str(data)
+            if len(parts) >= 2 and not isinstance(data, dict):
+                payload = json.dumps({parts[1]: data})
+            else:
+                payload = json.dumps(data) if isinstance(data, dict) else str(data)
             mqtt_client.publish(target_topic, payload, qos=1)
             logging.info(f"⚡ Dispatched Room Command to MQTT [{target_topic}]: {payload}")
 
@@ -344,6 +347,7 @@ def on_message(client, userdata, msg):
             dev_entry = {
                 "status":    "online",
                 "ip":        data.get("ip", "—"),
+                "mac":       data.get("mac", "—"),
                 "rssi":      data.get("rssi"),
                 "last_seen": data.get("last_seen"),
                 "uptime_s":  data.get("uptime_s"),
