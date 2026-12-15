@@ -32,7 +32,7 @@
 const char *WIFI_SSID = "Voldemort";
 const char *WIFI_PASSWORD = "password";
 
-const char *MQTT_SERVER = "10.125.87.169"; // Raspberry Pi Gateway IP
+const char *MQTT_SERVER = "192.168.137.185"; // Raspberry Pi Gateway IP
 const int MQTT_PORT = 1883;                // Mosquitto Broker Port
 const char *NODE_ID = "first_floor";       // Node identifier matching Firebase
 

@@ -233,9 +233,8 @@ const INITIAL_ESP_NODES = [
 ];
 
 // 2. SIDEBAR COMPONENT
-function Sidebar({ activeTab, setActiveTab, espNodes, fbConnected, connMode }) {
+function Sidebar({ activeTab, setActiveTab, espNodes, fbConnected, connMode, gatewayOnline, gatewayChecked }) {
   const onlineCount = (espNodes || []).filter(n => n.online).length;
-  const isHwOnline  = onlineCount > 0;
 
   // Connection mode badge config
   const modeConfig = {
@@ -244,7 +243,10 @@ function Sidebar({ activeTab, setActiveTab, espNodes, fbConnected, connMode }) {
     connecting: { label: 'Connecting...',         dot: 'pending',  icon: 'fa-circle-notch fa-spin' },
     offline:    { label: 'Offline',               dot: 'offline',  icon: 'fa-wifi-slash' },
   };
-  const mode = modeConfig[connMode] || modeConfig.connecting;
+  let mode = modeConfig[connMode] || modeConfig.connecting;
+  if (!gatewayOnline && gatewayChecked && connMode !== 'connecting') {
+    mode = { label: 'RPi Gateway Offline', dot: 'offline', icon: 'fa-triangle-exclamation' };
+  }
 
   return e("aside", { className: "sidebar" },
     e("div", null,
@@ -299,9 +301,10 @@ function Sidebar({ activeTab, setActiveTab, espNodes, fbConnected, connMode }) {
 }
 
 // 3. MOBILE HEADER COMPONENT (PWA-ready — brand + install + logout + status)
-function MobileHeader({ installPromptEvent, onInstallClick, currentUser, onLogout, fbConnected, connMode }) {
+function MobileHeader({ installPromptEvent, onInstallClick, currentUser, onLogout, fbConnected, connMode, gatewayOnline, gatewayChecked }) {
   const modeLabel = { local: '⚡ Local', remote: '☁ Remote', connecting: '◌ Connecting', offline: '✕ Offline' };
   const modeColor = { local: '#22c55e', remote: '#06b6d4', connecting: '#f59e0b', offline: '#ef4444' };
+  const showGwOffline = !gatewayOnline && gatewayChecked && connMode !== 'connecting';
 
   return e("header", { className: "mobile-header" },
     e("div", { className: "mobile-brand" },
@@ -309,8 +312,8 @@ function MobileHeader({ installPromptEvent, onInstallClick, currentUser, onLogou
       e("div", { className: "mobile-brand-text" },
         e("h2", null, "AuraHome"),
         // Show connection mode inline on mobile header
-        e("span", { style: { color: modeColor[connMode] || '#f59e0b', fontWeight: 600, fontSize: '0.7rem' } },
-          modeLabel[connMode] || '◌ Connecting'
+        e("span", { style: { color: showGwOffline ? '#ef4444' : (modeColor[connMode] || '#f59e0b'), fontWeight: 600, fontSize: '0.7rem' } },
+          showGwOffline ? '✕ RPi Offline' : (modeLabel[connMode] || '◌ Connecting')
         )
       )
     ),
@@ -332,8 +335,8 @@ function MobileHeader({ installPromptEvent, onInstallClick, currentUser, onLogou
         e("i", { className: "fa-solid fa-right-from-bracket" })
       ),
       e("span", {
-        className: `mobile-status-dot ${connMode === 'local' || fbConnected ? 'online' : ''}`,
-        title: connMode === 'local' ? 'Local RPi' : (fbConnected ? 'Firebase Connected' : 'Offline')
+        className: `mobile-status-dot ${!showGwOffline && (connMode === 'local' || fbConnected) ? 'online' : ''}`,
+        title: showGwOffline ? 'RPi Gateway Offline' : (connMode === 'local' ? 'Local RPi' : (fbConnected ? 'Firebase Connected' : 'Offline'))
       })
     )
   );
@@ -372,7 +375,8 @@ function BottomNav({ activeTab, setActiveTab }) {
 }
 
 // 4. TOPBAR COMPONENT
-function Topbar({ totalActiveDevices, estimatedBillRupees, waterData, fbConnected, currentUser, onLogout }) {
+function Topbar({ totalActiveDevices, estimatedBillRupees, waterData, fbConnected, connMode, gatewayOnline, gatewayChecked, currentUser, onLogout }) {
+  const showGwOffline = !gatewayOnline && gatewayChecked && connMode !== 'connecting';
   return e("div", { className: "topbar" },
     e("div", { className: "welcome-meta" },
       e("h1", null, "Home Automation Control Center"),
@@ -394,11 +398,11 @@ function Topbar({ totalActiveDevices, estimatedBillRupees, waterData, fbConnecte
         e("i", { className: "fa-solid fa-right-from-bracket" }),
         " Logout"
       ),
-      e("div", { className: "stat-badge" },
-        e("i", { className: `fa-solid fa-cloud ${fbConnected ? 'text-success' : 'text-warning'}` }),
+      e("div", { className: "stat-badge", style: showGwOffline ? { border: "1px solid rgba(239, 68, 68, 0.45)" } : undefined },
+        e("i", { className: `fa-solid ${showGwOffline ? 'fa-triangle-exclamation text-danger' : (connMode === 'local' ? 'fa-house-signal text-success' : `fa-cloud ${fbConnected ? 'text-success' : 'text-warning'}`)}` }),
         e("div", null,
-          e("span", { className: "stat-val" }, fbConnected ? "Firebase Live" : "Local Demo"),
-          e("span", { className: "stat-lbl" }, fbConnected ? "Cloud Sync Active" : "Interactive Mode")
+          e("span", { className: "stat-val" }, showGwOffline ? "RPi Offline" : (connMode === 'local' ? "Local RPi" : (fbConnected ? "Firebase Live" : "Connecting..."))),
+          e("span", { className: "stat-lbl" }, showGwOffline ? "Gateway Unreachable" : (connMode === 'local' ? "LAN Direct" : (fbConnected ? "Cloud Sync Active" : "Waiting for Sync")))
         )
       ),
       e("div", { className: "stat-badge" },
@@ -427,7 +431,7 @@ function Topbar({ totalActiveDevices, estimatedBillRupees, waterData, fbConnecte
 }
 
 // 5. WATER MONITORING COMPONENT
-function WaterMonitoring({ waterData, setWaterData, addLog, handlePumpToggle }) {
+function WaterMonitoring({ waterData, setWaterData, addLog, handlePumpToggle, gatewayOnline }) {
   return e("div", { className: "glass-card water-card" },
     e("div", { className: "section-title" },
       e("span", null, e("i", { className: "fa-solid fa-droplet" }), "Tank Status"),
@@ -467,14 +471,18 @@ function WaterMonitoring({ waterData, setWaterData, addLog, handlePumpToggle }) 
         e("div", { className: `pump-icon ${waterData.pumpActive ? '' : 'off'}` }, e("i", { className: "fa-solid fa-gears" })),
         e("div", null,
           e("div", { className: "pump-title" }, "Motor Pump"),
-          e("div", { className: "pump-status-sub" }, waterData.pumpActive ? 'Pumping Water (Dry Run Safe)' : 'Motor Standby')
+          e("div", { className: "pump-status-sub" },
+            !gatewayOnline ? 'RPi Gateway Offline (Locked)' : (waterData.pumpActive ? 'Pumping Water (Dry Run Safe)' : 'Motor Standby')
+          )
         )
       ),
-      e("label", { className: "toggle-switch" },
+      e("label", { className: `toggle-switch ${!gatewayOnline ? 'toggle-disabled' : ''}` },
         e("input", {
           type: "checkbox",
           checked: waterData.pumpActive,
+          disabled: !gatewayOnline,
           onChange: (evt) => {
+            if (!gatewayOnline) return;
             const next = evt.target.checked;
             if (handlePumpToggle) {
               handlePumpToggle(next);
@@ -616,7 +624,7 @@ function SwitchCard({ pt, selectedFloor, handleToggleSwitch, handleSpeedChange, 
 }
 
 // 10. SWITCHBOARD SECTION COMPONENT
-function SwitchboardSection({ boards, espNodes, selectedFloor, setSelectedFloor, handleToggleSwitch, handleSpeedChange }) {
+function SwitchboardSection({ boards, espNodes, selectedFloor, setSelectedFloor, handleToggleSwitch, handleSpeedChange, gatewayOnline }) {
   const currentBoard = boards[selectedFloor];
   const espNode = espNodes ? espNodes.find(n => n.boardKey === selectedFloor) : null;
   const boardOffline = espNode ? !espNode.online : false;
@@ -647,13 +655,19 @@ function SwitchboardSection({ boards, espNodes, selectedFloor, setSelectedFloor,
       boardOffline && e("div", { className: "board-offline-overlay" },
         e("div", { className: "board-offline-content" },
           e("i", { className: "fa-solid fa-wifi-slash" }),
-          e("h3", null, `${currentBoard.name} — ESP Offline`),
+          e("h3", null, `${currentBoard.name} — ${!gatewayOnline ? 'RPi Gateway Offline' : 'ESP Offline'}`),
           e("p", null,
-            espNode ? `${espNode.espId} is not responding.` : "ESP32 node not found.",
+            !gatewayOnline
+              ? "Raspberry Pi Gateway is not responding. Commands cannot reach ESP32 nodes."
+              : (espNode ? `${espNode.espId} is not responding.` : "ESP32 node not found."),
             " Last seen: ",
             e("strong", null, espNode ? espNode.lastSeen : "Unknown")
           ),
-          e("p", { className: "board-offline-sub" }, "Connect the ESP32 to the network to control appliances.")
+          e("p", { className: "board-offline-sub" },
+            !gatewayOnline
+              ? "Check Raspberry Pi power, Wi-Fi, and home-automation-bridge service."
+              : "Connect the ESP32 to the network to control appliances."
+          )
         )
       ),
       e("div", { className: "board-header" },
@@ -751,16 +765,27 @@ function ESPStatusBoard({ espNodes, boards, setActiveTab, setSelectedFloor }) {
 }
 
 
-function QuickScenes({ triggerScene }) {
+function QuickScenes({ triggerScene, gatewayOnline }) {
   return e("div", { className: "glass-card scenes-card" },
     e("div", { className: "section-title" },
-      e("span", null, e("i", { className: "fa-solid fa-wand-magic-sparkles" }), " Quick Automation Scenes")
+      e("span", null, e("i", { className: "fa-solid fa-wand-magic-sparkles" }), " Quick Automation Scenes"),
+      !gatewayOnline && e("span", { className: "board-badge badge-offline" }, "Gateway Offline")
     ),
     e("div", { className: "scenes-grid" },
-      e("button", { className: "scene-btn danger", onClick: () => triggerScene('all_off') },
+      e("button", {
+        className: "scene-btn danger",
+        disabled: !gatewayOnline,
+        style: !gatewayOnline ? { opacity: 0.45, cursor: 'not-allowed' } : undefined,
+        onClick: () => gatewayOnline && triggerScene('all_off')
+      },
         e("i", { className: "fa-solid fa-power-off" }), " Master Power OFF"
       ),
-      e("button", { className: "scene-btn blue", onClick: () => triggerScene('night_mode') },
+      e("button", {
+        className: "scene-btn blue",
+        disabled: !gatewayOnline,
+        style: !gatewayOnline ? { opacity: 0.45, cursor: 'not-allowed' } : undefined,
+        onClick: () => gatewayOnline && triggerScene('night_mode')
+      },
         e("i", { className: "fa-solid fa-moon" }), " Night Lamp Mode"
       )
     )
@@ -1226,19 +1251,73 @@ function App() {
   }, []);
 
   // --- GATEWAY LIVENESS POLLER ---
+  const GATEWAY_TIMEOUT_MS = 15000;
+  const [gatewayHbOnline, setGatewayHbOnline] = useState(false);
+  const [gatewayChecked, setGatewayChecked] = useState(false);
+  const gatewayStateRef = useRef({ lastVal: null, lastActivityMs: 0 });
+
   useEffect(() => {
-    if (typeof firebase === 'undefined' || !firebaseDb) return;
+    if (typeof firebase === 'undefined' || !firebaseDb) {
+      setGatewayChecked(true);
+      return;
+    }
     const systemRef = firebaseDb.ref('system/gateway_last_seen');
-    let lastSeen = Date.now();
-    
+
     const onVal = systemRef.on('value', (snap) => {
-      lastSeen = snap.val() || Date.now();
+      const val = snap.val();
+      const now = Date.now();
+      const prev = gatewayStateRef.current;
+
+      const isFreshTimestamp = typeof val === 'number' && val > 0 && Math.abs(now - val) <= GATEWAY_TIMEOUT_MS;
+      const valueChanged = val !== null && val !== prev.lastVal && prev.lastVal !== null;
+
+      if (isFreshTimestamp || valueChanged) {
+        prev.lastActivityMs = now;
+        setGatewayHbOnline(true);
+      } else if (prev.lastActivityMs === 0) {
+        setGatewayHbOnline(false);
+      }
+      prev.lastVal = val;
+      setGatewayChecked(true);
     });
+
+    const interval = setInterval(() => {
+      const lastAct = gatewayStateRef.current.lastActivityMs;
+      const alive = lastAct > 0 && (Date.now() - lastAct) <= GATEWAY_TIMEOUT_MS;
+      setGatewayHbOnline(alive);
+    }, 3000);
 
     return () => {
       systemRef.off('value', onVal);
+      clearInterval(interval);
     };
   }, []);
+
+  const effectiveGatewayOnline = connMode === 'local' || (fbConnected && gatewayHbOnline);
+
+  const prevGatewayOnlineRef = useRef(null);
+  useEffect(() => {
+    if (!gatewayChecked && connMode !== 'local') return;
+    if (prevGatewayOnlineRef.current === effectiveGatewayOnline) return;
+    if (prevGatewayOnlineRef.current !== null || !effectiveGatewayOnline) {
+      addLog(
+        effectiveGatewayOnline
+          ? "Raspberry Pi Gateway is ONLINE — controls unlocked."
+          : "Raspberry Pi Gateway is OFFLINE — controls locked to prevent unreached commands.",
+        effectiveGatewayOnline ? "success" : "info"
+      );
+    }
+    prevGatewayOnlineRef.current = effectiveGatewayOnline;
+  }, [effectiveGatewayOnline, gatewayChecked, connMode]);
+
+  const effectiveEspNodes = useMemo(() => {
+    if (effectiveGatewayOnline || connMode === 'connecting') return espNodes;
+    return espNodes.map(node => ({
+      ...node,
+      online: false,
+      lastSeen: 'RPi Gateway Offline'
+    }));
+  }, [espNodes, effectiveGatewayOnline, connMode]);
 
   // --- LIVE REAL-TIME ELECTRICITY LOAD CALCULATION ---
   useEffect(() => {
@@ -1258,12 +1337,16 @@ function App() {
   // In LOCAL mode  → send over WebSocket to RPi (< 5ms)
   // In REMOTE mode → write to Firebase /commands (RPi listens via SSE)
   const sendCommand = (msg) => {
+    if (!effectiveGatewayOnline) {
+      addLog("Command blocked — Raspberry Pi Gateway is offline.", "info");
+      return false;
+    }
     if (connMode === 'local') {
       sendWS(msg);
-      return;
+      return true;
     }
     // Firebase fallback
-    if (!firebaseDb) return;
+    if (!firebaseDb) return false;
     if (msg.type === 'cmd') {
       const { type, target, ...payload } = msg;
       firebaseDb.ref(`commands/${target}`).set({ ...payload, updated_at: Date.now() });
@@ -1273,10 +1356,15 @@ function App() {
       firebaseDb.ref('commands/water_pump').set({ pumpActive: msg.pumpActive, timestamp: Date.now() });
       firebaseDb.ref('water_system/pumpActive').set(msg.pumpActive);
     }
+    return true;
   };
 
   // --- ACTIONS ---
   const handleToggleSwitch = (boardId, pointId) => {
+    if (!effectiveGatewayOnline) {
+      addLog("Cannot toggle switch — Raspberry Pi Gateway is offline.", "info");
+      return;
+    }
     setBoards(prev => {
       const board = prev[boardId];
       let toggledPoint = null;
@@ -1305,6 +1393,10 @@ function App() {
   };
 
   const handleSpeedChange = (boardId, pointId, speedVal) => {
+    if (!effectiveGatewayOnline) {
+      addLog("Cannot change speed — Raspberry Pi Gateway is offline.", "info");
+      return;
+    }
     const speed = parseInt(speedVal, 10);
     setBoards(prev => {
       const board = prev[boardId];
@@ -1331,6 +1423,10 @@ function App() {
   };
 
   const triggerScene = (sceneName) => {
+    if (!effectiveGatewayOnline) {
+      addLog("Cannot run scene — Raspberry Pi Gateway is offline.", "info");
+      return;
+    }
     addLog(`Scene: ${sceneName.toUpperCase()}`, "cmd");
     // Apply locally to boards state
     setBoards(prev => {
@@ -1352,6 +1448,10 @@ function App() {
   };
 
   const handlePumpToggle = (newPumpState) => {
+    if (!effectiveGatewayOnline) {
+      addLog("Cannot toggle pump — Raspberry Pi Gateway is offline.", "info");
+      return;
+    }
     setWaterData(prev => ({ ...prev, pumpActive: newPumpState }));
     addLog(`Water Motor Pump turned ${newPumpState ? 'ON' : 'OFF'}`, newPumpState ? "success" : "info");
     sendCommand({ type: 'pump', pumpActive: newPumpState });
@@ -1387,13 +1487,31 @@ function App() {
 
   return e("div", { className: "app-container" },
     // Desktop sidebar
-    e(Sidebar, { activeTab, setActiveTab, espNodes, fbConnected, connMode }),
+    e(Sidebar, { activeTab, setActiveTab, espNodes: effectiveEspNodes, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked }),
     // Mobile top bar (no hamburger — navigation moved to bottom nav)
-    e(MobileHeader, { installPromptEvent, onInstallClick: handleInstallClick, currentUser, onLogout: handleLogout, fbConnected, connMode }),
+    e(MobileHeader, { installPromptEvent, onInstallClick: handleInstallClick, currentUser, onLogout: handleLogout, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked }),
     // Bottom navigation bar (mobile + tablet only, shown via CSS)
     e(BottomNav, { activeTab, setActiveTab }),
     // Main content
     e("main", { className: "main-content" },
+      // RPi Gateway Offline warning banner
+      !effectiveGatewayOnline && gatewayChecked && connMode !== 'connecting' && e("div", {
+        className: "pwa-install-banner",
+        style: {
+          background: "rgba(239, 68, 68, 0.14)",
+          border: "1px solid rgba(239, 68, 68, 0.45)",
+          color: "#fecaca",
+          marginBottom: "1rem"
+        }
+      },
+        e("div", { className: "pwa-banner-text" },
+          e("i", { className: "fa-solid fa-triangle-exclamation", style: { color: "#ef4444" } }),
+          e("div", null,
+            e("strong", { style: { color: "#fca5a5" } }, "Raspberry Pi Gateway Offline"),
+            "The RPi bridge is not responding. Switches and scenes are locked because commands cannot reach ESP32 nodes."
+          )
+        )
+      ),
       // PWA install banner for desktop
       showInstallBanner && e("div", { className: "pwa-install-banner", id: "pwa-install-banner" },
         e("div", { className: "pwa-banner-text" },
@@ -1408,22 +1526,23 @@ function App() {
           e("button", { className: "pwa-banner-dismiss", onClick: () => setShowInstallBanner(false) }, "Not now")
         )
       ),
-      e(Topbar, { totalActiveDevices, estimatedBillRupees, waterData, fbConnected, currentUser, onLogout: handleLogout }),
+      e(Topbar, { totalActiveDevices, estimatedBillRupees, waterData, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked, currentUser, onLogout: handleLogout }),
       e("div", { className: "dashboard-grid" },
-        (activeTab === 'overview' || activeTab === 'water') && e(WaterMonitoring, { waterData, setWaterData, addLog, handlePumpToggle }),
+        (activeTab === 'overview' || activeTab === 'water') && e(WaterMonitoring, { waterData, setWaterData, addLog, handlePumpToggle, gatewayOnline: effectiveGatewayOnline }),
         activeTab === 'overview' && e(ClimateSensors, { envData }),
         (activeTab === 'overview' || activeTab === 'electricity') && e(ElectricityBilling, { elecData, estimatedBillRupees }),
         // Overview shows ESP status board; Switchboards tab shows full switch controls
-        activeTab === 'overview' && e(ESPStatusBoard, { espNodes, boards, setActiveTab, setSelectedFloor }),
+        activeTab === 'overview' && e(ESPStatusBoard, { espNodes: effectiveEspNodes, boards, setActiveTab, setSelectedFloor }),
         activeTab === 'switchboards' && e(SwitchboardSection, {
           boards,
-          espNodes,
+          espNodes: effectiveEspNodes,
           selectedFloor,
           setSelectedFloor,
           handleToggleSwitch,
-          handleSpeedChange
+          handleSpeedChange,
+          gatewayOnline: effectiveGatewayOnline
         }),
-        activeTab === 'overview' && e(QuickScenes, { triggerScene }),
+        activeTab === 'overview' && e(QuickScenes, { triggerScene, gatewayOnline: effectiveGatewayOnline }),
         activeTab === 'overview' && e(ActivityLog, { logs })
       )
     )
