@@ -1058,7 +1058,11 @@ function App() {
                 newSpeed = parseInt(relays[speedKey], 10);
               }
 
-              return { ...pt, state: newState, speed: newSpeed !== undefined ? newSpeed : pt.speed };
+              const updatedPt = { ...pt, state: newState };
+              if (newSpeed !== undefined) {
+                updatedPt.speed = newSpeed;
+              }
+              return updatedPt;
             })
           };
         });
@@ -1201,7 +1205,11 @@ function App() {
                     newSpeed = parseInt(relays[speedKey], 10);
                   }
 
-                  return { ...pt, state: newState, speed: newSpeed !== undefined ? newSpeed : pt.speed };
+                  const updatedPt = { ...pt, state: newState };
+                  if (newSpeed !== undefined) {
+                    updatedPt.speed = newSpeed;
+                  }
+                  return updatedPt;
                 })
               };
             }
@@ -1377,16 +1385,21 @@ function App() {
     }
     // Firebase fallback
     if (!firebaseDb) return false;
-    if (msg.type === 'cmd') {
-      const { type, target, ...payload } = msg;
-      firebaseDb.ref(`commands/${target}`).set({ ...payload, updated_at: Date.now() });
-    } else if (msg.type === 'scene') {
-      firebaseDb.ref('commands/scene').set({ name: msg.name, timestamp: Date.now() });
-    } else if (msg.type === 'pump') {
-      firebaseDb.ref('commands/water_pump').set({ pumpActive: msg.pumpActive, timestamp: Date.now() });
-      firebaseDb.ref('water_system/pumpActive').set(msg.pumpActive);
+    try {
+      if (msg.type === 'cmd') {
+        const { type, target, ...payload } = msg;
+        firebaseDb.ref(`commands/${target}`).set({ ...payload, updated_at: Date.now() });
+      } else if (msg.type === 'scene') {
+        firebaseDb.ref('commands/scene').set({ name: msg.name, timestamp: Date.now() });
+      } else if (msg.type === 'pump') {
+        firebaseDb.ref('commands/water_pump').set({ pumpActive: msg.pumpActive, timestamp: Date.now() });
+        firebaseDb.ref('water_system/pumpActive').set(msg.pumpActive);
+      }
+      return true;
+    } catch (err) {
+      console.error("Firebase command error:", err);
+      return false;
     }
-    return true;
   };
 
   // --- ACTIONS ---
@@ -1395,31 +1408,33 @@ function App() {
       addLog("Cannot toggle switch — Raspberry Pi Gateway is offline.", "info");
       return;
     }
-    setBoards(prev => {
-      const board = prev[boardId];
-      let toggledPoint = null;
-      const updatedPoints = board.points.map(pt => {
-        if (pt.id === pointId) {
-          const nextState = !pt.state;
-          toggledPoint = { ...pt, state: nextState };
-          addLog(`${board.name} → ${pt.name} turned ${nextState ? 'ON' : 'OFF'}`, nextState ? "success" : "info");
-          return toggledPoint;
-        }
-        return pt;
-      });
-
-      if (toggledPoint) {
-        optimisticLocks.current[pointId] = Date.now();
-        // Send via WS (local) or Firebase (remote)
-        sendCommand({ type: 'cmd', target: boardId, [pointId]: toggledPoint.state });
-        // Also keep Firebase boards state in sync (for remote access history)
-        if (firebaseDb && connMode !== 'local') {
-          firebaseDb.ref(`boards/${boardId}/points`).set(updatedPoints);
-        }
+    const board = boards[boardId];
+    if (!board) return;
+    let toggledPoint = null;
+    const updatedPoints = board.points.map(pt => {
+      if (pt.id === pointId) {
+        toggledPoint = { ...pt, state: !pt.state };
+        return toggledPoint;
       }
-
-      return { ...prev, [boardId]: { ...board, points: updatedPoints } };
+      return pt;
     });
+    if (!toggledPoint) return;
+
+    optimisticLocks.current[pointId] = Date.now();
+    setBoards(prev => ({
+      ...prev,
+      [boardId]: { ...prev[boardId], points: updatedPoints }
+    }));
+    addLog(`${board.name} → ${toggledPoint.name} turned ${toggledPoint.state ? 'ON' : 'OFF'}`, toggledPoint.state ? "success" : "info");
+    sendCommand({ type: 'cmd', target: boardId, [pointId]: toggledPoint.state });
+    if (firebaseDb && connMode !== 'local') {
+      try {
+        const cleanPoints = JSON.parse(JSON.stringify(updatedPoints));
+        firebaseDb.ref(`boards/${boardId}/points`).set(cleanPoints);
+      } catch (err) {
+        console.warn("Firebase boards sync notice:", err);
+      }
+    }
   };
 
   const handleSpeedChange = (boardId, pointId, speedVal) => {
@@ -1427,29 +1442,34 @@ function App() {
       addLog("Cannot change speed — Raspberry Pi Gateway is offline.", "info");
       return;
     }
+    const board = boards[boardId];
+    if (!board) return;
     const speed = parseInt(speedVal, 10);
-    setBoards(prev => {
-      const board = prev[boardId];
-      let speedPoint = null;
-      const updatedPoints = board.points.map(pt => {
-        if (pt.id === pointId) {
-          speedPoint = { ...pt, speed };
-          addLog(`${board.name} → ${pt.name} speed → Level ${speed}`, "cmd");
-          return speedPoint;
-        }
-        return pt;
-      });
-
-      if (speedPoint) {
-        optimisticLocks.current[pointId] = Date.now();
-        sendCommand({ type: 'cmd', target: boardId, [pointId]: speedPoint.state, [`${pointId}_speed`]: speed, speed: speed });
-        if (firebaseDb && connMode !== 'local') {
-          firebaseDb.ref(`boards/${boardId}/points`).set(updatedPoints);
-        }
+    let speedPoint = null;
+    const updatedPoints = board.points.map(pt => {
+      if (pt.id === pointId) {
+        speedPoint = { ...pt, speed };
+        return speedPoint;
       }
-
-      return { ...prev, [boardId]: { ...board, points: updatedPoints } };
+      return pt;
     });
+    if (!speedPoint) return;
+
+    optimisticLocks.current[pointId] = Date.now();
+    setBoards(prev => ({
+      ...prev,
+      [boardId]: { ...prev[boardId], points: updatedPoints }
+    }));
+    addLog(`${board.name} → ${speedPoint.name} speed → Level ${speed}`, "cmd");
+    sendCommand({ type: 'cmd', target: boardId, [pointId]: speedPoint.state, [`${pointId}_speed`]: speed, speed: speed });
+    if (firebaseDb && connMode !== 'local') {
+      try {
+        const cleanPoints = JSON.parse(JSON.stringify(updatedPoints));
+        firebaseDb.ref(`boards/${boardId}/points`).set(cleanPoints);
+      } catch (err) {
+        console.warn("Firebase boards sync notice:", err);
+      }
+    }
   };
 
   const triggerScene = (sceneName) => {
