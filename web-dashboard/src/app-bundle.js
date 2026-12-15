@@ -976,6 +976,9 @@ function App() {
   const [boards, setBoards]             = useState(INITIAL_BOARDS);
   const [espNodes, setEspNodes]         = useState(INITIAL_ESP_NODES);
   const optimisticLocks                 = useRef({});
+  const nodeActivityRef                 = useRef({});
+  const [devicesChecked, setDevicesChecked] = useState(false);
+  const [nowTick, setNowTick]           = useState(() => Date.now());
 
   const [waterData, setWaterData] = useState({
     levelPercent: 0, volumeLitres: 0, maxCapacity: 1000,
@@ -1207,18 +1210,35 @@ function App() {
         });
 
         setEspNodes(prev => {
+          const nowMs = Date.now();
+          const NODE_TIMEOUT_MS = 30000;
           return prev.map(node => {
             const fbDev = data[node.id];
+            const rawTs = fbDev && fbDev.telemetry && fbDev.telemetry.last_seen;
+            const tsMs = (typeof rawTs === 'number' && rawTs > 0) ? (rawTs < 1e12 ? rawTs * 1000 : rawTs) : 0;
+            const act = nodeActivityRef.current[node.id] || { lastVal: null, lastActivityMs: 0 };
+
             if (fbDev && fbDev.status === 'online') {
-              const isOnline = true;
+              const isFreshTs = tsMs > 0 && Math.abs(nowMs - tsMs) <= NODE_TIMEOUT_MS;
+              const tsChanged = tsMs > 0 && act.lastVal !== null && tsMs !== act.lastVal;
+              if (isFreshTs || tsChanged) {
+                act.lastActivityMs = nowMs;
+              }
+              act.lastVal = tsMs;
+              nodeActivityRef.current[node.id] = act;
+
+              const activeRecently = act.lastActivityMs > 0 && (nowMs - act.lastActivityMs) <= NODE_TIMEOUT_MS;
               return {
                 ...node,
-                online: isOnline,
+                online: activeRecently,
                 mac: (fbDev.telemetry && fbDev.telemetry.mac) || "—",
                 rssi: (fbDev.telemetry && fbDev.telemetry.rssi) || null,
-                lastSeen: isOnline ? 'Just now' : 'Disconnected'
+                lastSeen: activeRecently ? 'Just now' : 'No recent telemetry'
               };
             }
+            act.lastVal = tsMs;
+            act.lastActivityMs = 0;
+            nodeActivityRef.current[node.id] = act;
             return {
               ...node,
               online: false,
@@ -1228,6 +1248,7 @@ function App() {
             };
           });
         });
+        setDevicesChecked(true);
       });
 
       // 6. Real-time Electricity Meter Sync
@@ -1245,8 +1266,12 @@ function App() {
     }
   }, []);
 
-  // --- GATEWAY LIVENESS POLLER ---
-  const GATEWAY_TIMEOUT_MS = 15000;
+  // --- GATEWAY & NODE LIVENESS POLLER ---
+  // Each online ESP32 pushes telemetry (with last_seen) through the RPi every 8s,
+  // and bridge.py updates /system/gateway_last_seen every 3s.
+  // If any ESP32 is actively pushing OR gateway_last_seen is fresh, RPi is ONLINE.
+  // If all nodes & gateway_last_seen go silent for >30s, lock controls offline.
+  const GATEWAY_TIMEOUT_MS = 30000;
   const [gatewayHbOnline, setGatewayHbOnline] = useState(false);
   const [gatewayChecked, setGatewayChecked] = useState(false);
   const gatewayStateRef = useRef({ lastVal: null, lastActivityMs: 0 });
@@ -1254,6 +1279,7 @@ function App() {
   useEffect(() => {
     if (typeof firebase === 'undefined' || !firebaseDb) {
       setGatewayChecked(true);
+      setDevicesChecked(true);
       return;
     }
     const systemRef = firebaseDb.ref('system/gateway_last_seen');
@@ -1277,8 +1303,10 @@ function App() {
     });
 
     const interval = setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
       const lastAct = gatewayStateRef.current.lastActivityMs;
-      const alive = lastAct > 0 && (Date.now() - lastAct) <= GATEWAY_TIMEOUT_MS;
+      const alive = lastAct > 0 && (now - lastAct) <= GATEWAY_TIMEOUT_MS;
       setGatewayHbOnline(alive);
     }, 3000);
 
@@ -1288,11 +1316,27 @@ function App() {
     };
   }, []);
 
-  const effectiveGatewayOnline = connMode === 'local' || (fbConnected && gatewayHbOnline);
+  const effectiveEspNodes = useMemo(() => {
+    if (connMode === 'local') return espNodes;
+    return espNodes.map(node => {
+      const act = nodeActivityRef.current[node.id];
+      const fresh = act && act.lastActivityMs > 0 && (nowTick - act.lastActivityMs) <= GATEWAY_TIMEOUT_MS;
+      if (node.online && fbConnected && fresh) return node;
+      return {
+        ...node,
+        online: false,
+        lastSeen: node.online ? 'No recent telemetry' : node.lastSeen
+      };
+    });
+  }, [espNodes, connMode, fbConnected, nowTick]);
+
+  const anyEspOnline = useMemo(() => effectiveEspNodes.some(n => n.online), [effectiveEspNodes]);
+  const livenessReady = gatewayChecked && devicesChecked;
+  const effectiveGatewayOnline = connMode === 'local' || (fbConnected && (anyEspOnline || gatewayHbOnline));
 
   const prevGatewayOnlineRef = useRef(null);
   useEffect(() => {
-    if (!gatewayChecked && connMode !== 'local') return;
+    if (!livenessReady && connMode !== 'local') return;
     if (prevGatewayOnlineRef.current === effectiveGatewayOnline) return;
     if (prevGatewayOnlineRef.current !== null || !effectiveGatewayOnline) {
       addLog(
@@ -1303,16 +1347,7 @@ function App() {
       );
     }
     prevGatewayOnlineRef.current = effectiveGatewayOnline;
-  }, [effectiveGatewayOnline, gatewayChecked, connMode]);
-
-  const effectiveEspNodes = useMemo(() => {
-    if (effectiveGatewayOnline || connMode === 'connecting') return espNodes;
-    return espNodes.map(node => ({
-      ...node,
-      online: false,
-      lastSeen: 'RPi Gateway Offline'
-    }));
-  }, [espNodes, effectiveGatewayOnline, connMode]);
+  }, [effectiveGatewayOnline, livenessReady, connMode]);
 
   // --- LIVE REAL-TIME ELECTRICITY LOAD CALCULATION ---
   useEffect(() => {
@@ -1482,15 +1517,15 @@ function App() {
 
   return e("div", { className: "app-container" },
     // Desktop sidebar
-    e(Sidebar, { activeTab, setActiveTab, espNodes: effectiveEspNodes, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked }),
+    e(Sidebar, { activeTab, setActiveTab, espNodes: effectiveEspNodes, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked: livenessReady }),
     // Mobile top bar (no hamburger — navigation moved to bottom nav)
-    e(MobileHeader, { installPromptEvent, onInstallClick: handleInstallClick, currentUser, onLogout: handleLogout, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked }),
+    e(MobileHeader, { installPromptEvent, onInstallClick: handleInstallClick, currentUser, onLogout: handleLogout, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked: livenessReady }),
     // Bottom navigation bar (mobile + tablet only, shown via CSS)
     e(BottomNav, { activeTab, setActiveTab }),
     // Main content
     e("main", { className: "main-content" },
       // RPi Gateway Offline warning banner
-      !effectiveGatewayOnline && gatewayChecked && connMode !== 'connecting' && e("div", {
+      !effectiveGatewayOnline && livenessReady && connMode !== 'connecting' && e("div", {
         className: "pwa-install-banner",
         style: {
           background: "rgba(239, 68, 68, 0.14)",
@@ -1521,7 +1556,7 @@ function App() {
           e("button", { className: "pwa-banner-dismiss", onClick: () => setShowInstallBanner(false) }, "Not now")
         )
       ),
-      e(Topbar, { totalActiveDevices, estimatedBillRupees, waterData, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked, currentUser, onLogout: handleLogout }),
+      e(Topbar, { totalActiveDevices, estimatedBillRupees, waterData, fbConnected, connMode, gatewayOnline: effectiveGatewayOnline, gatewayChecked: livenessReady, currentUser, onLogout: handleLogout }),
       e("div", { className: "dashboard-grid" },
         (activeTab === 'overview' || activeTab === 'water') && e(WaterMonitoring, { waterData, setWaterData, addLog, handlePumpToggle, gatewayOnline: effectiveGatewayOnline }),
         activeTab === 'overview' && e(ClimateSensors, { envData }),
