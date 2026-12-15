@@ -20,7 +20,7 @@ window.INITIAL_BOARDS = {
     floor: "1st Floor",
     points: [
       { id: "f2", num: 2, name: "NIGHT BULB",      desc: "Controls Night Lamp",     icon: "fa-moon",      type: "light",      state: true,  },
-      { id: "f4", num: 4, name: "FAN (Regulator)", desc: "Controls Fan Speed",      icon: "fa-fan",       type: "fan",        state: true,  hasRegulator: true, speed: 3 },
+      { id: "f4", num: 4, name: "FAN",             desc: "Controls Ceiling Fan",     icon: "fa-fan",       type: "fan",        state: true,  hasRegulator: false },
       { id: "f5", num: 5, name: "LIGHT",           desc: "Controls Room Light",     icon: "fa-lightbulb", type: "light",      state: false },
       { id: "f6", num: 6, name: "CHANDELIER",      desc: "Controls Room Chandelier", icon: "fa-gem",      type: "chandelier", state: false }
     ]
@@ -31,9 +31,8 @@ window.INITIAL_BOARDS = {
     floor: "2nd Floor",
     points: [
       { id: "hr3", num: 3, name: "NIGHT BULB",    desc: "Controls Night Bulb",  icon: "fa-moon",    type: "light",     state: true  },
-      { id: "hr4", num: 4, name: "FAN",           desc: "Controls Ceiling Fan", icon: "fa-fan",     type: "fan",       state: true  },
-      { id: "hr5", num: 5, name: "LIGHT",         desc: "Controls Study Light", icon: "fa-lightbulb", type: "light",   state: true  },
-      { id: "hr6", num: 6, name: "FAN REGULATOR", desc: "Controls Fan Speed",   icon: "fa-sliders", type: "regulator", state: true,  hasRegulator: true, speed: 4 }
+      { id: "hr4", num: 4, name: "FAN",           desc: "Controls Ceiling Fan", icon: "fa-fan",     type: "fan",       state: true,  hasRegulator: false },
+      { id: "hr5", num: 5, name: "LIGHT",         desc: "Controls Study Light", icon: "fa-lightbulb", type: "light",   state: true  }
     ]
   },
   mom_dad: {

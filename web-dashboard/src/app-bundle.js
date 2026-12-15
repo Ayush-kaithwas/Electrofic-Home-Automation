@@ -615,7 +615,6 @@ function SwitchCard({ pt, selectedFloor, handleToggleSwitch, handleSpeedChange, 
       e("div", { className: "switch-name" }, pt.name),
       e("div", { className: "switch-desc" }, pt.desc)
     ),
-    pt.hasRegulator && e(FanRegulator, { pt, boardId: selectedFloor, handleSpeedChange: boardOffline ? () => { } : handleSpeedChange }),
     e("div", { className: "switch-status-footer" },
       e("span", null, "Status:"),
       e("strong", null, boardOffline ? 'ESP OFFLINE' : (pt.state ? 'ACTIVE (ON)' : 'OFF'))
@@ -1128,15 +1127,11 @@ function App() {
                     return pt;
                   });
                 } else if (Array.isArray(fbBoard.points)) {
-                  // Merge static layout from Firebase but PRESERVE live state from UI/telemetry
-                  updated[bKey].points = fbBoard.points.map(fbPt => {
-                    const existingPt = updated[bKey].points.find(p => p.id === fbPt.id);
-                    return {
-                      ...fbPt,
-                      state: existingPt && existingPt.state !== undefined ? existingPt.state : false,
-                      speed: existingPt && existingPt.speed !== undefined ? existingPt.speed : (fbPt.speed || 0)
-                    };
-                  });
+                  // Keep canonical INITIAL_BOARDS layout so stale Firebase /boards data cannot re-add removed regulators
+                  updated[bKey].points = updated[bKey].points.map(existingPt => ({
+                    ...existingPt,
+                    hasRegulator: false
+                  }));
                 }
               }
             });
